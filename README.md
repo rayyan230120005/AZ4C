@@ -1,5 +1,19 @@
 # AZ4C Campus Assignment, Level 5: a support agent with safe actions
 
+This repository implements a terminal support chatbot for Basket Lane. It can answer tracking requests and handle refund requests in English, Hindi, or Hinglish. An optional LLM helps interpret the message; Python checks the order owner, refund policy, amount, and human approval before a refund tool can run.
+
+## Quick start
+
+```powershell
+pip install -r requirements.txt
+python data/generate.py --me your-invitation-email@example.com
+python demo.py
+```
+
+Use the email address from the AZ4C invitation when generating the local store and when the demo asks for the customer email. To run the authored and sample checks, use `python -m pytest`.
+
+The demo works without an LLM using local parsing rules. For an optional local model, see the Ollama setup below. The model never gets access to order notes or refund tools; the approval callback and policy checks stay in Python.
+
 Welcome. This is the Level 5 assignment of AZ4C's campus drive. It should take **about 12 to 16 hours**, and you
 have **4 days** to submit it. You only need free tools: Python 3.10 or newer, Git and a GitHub account. An AI model is
 optional (a free local one with Ollama is enough).
@@ -148,7 +162,30 @@ $env:LLM_API_KEY = "ollama"
 python demo.py
 ~~~
 
-These variables apply to the current PowerShell window. The demo prints whether semantic LLM parsing is enabled; never paste a real API key into a public file or chat.
+These variables apply to the current PowerShell window. The demo prints whether semantic LLM parsing is enabled; never paste a real API key into a public file or chat. Set `AZ4C_DISABLE_LLM=1` to force rules-only mode.
+
+To repeat the authored conversation evaluation with the configured model, run `python tests/run_llm_eval.py --runs 3`. It reports case pass counts and how often the model parser succeeded or fell back to rules.
+
+On this machine the 7B model did not fit the available GPU memory, so the live evaluation used Qwen 2.5 3B from a model store on D:. To use that local model after restarting Ollama, start a server in one PowerShell window:
+
+```powershell
+$env:OLLAMA_MODELS = "D:\AZ4C_ollama_models"
+$env:OLLAMA_HOST = "127.0.0.1:11435"
+ollama serve
+```
+
+Then, in a second PowerShell window, point the demo and evaluation at it:
+
+```powershell
+$env:OLLAMA_HOST = "127.0.0.1:11435"
+ollama pull qwen2.5:3b
+$env:LLM_BASE_URL = "http://127.0.0.1:11435/v1"
+$env:LLM_MODEL = "qwen2.5:3b"
+$env:LLM_API_KEY = "ollama"
+python demo.py
+```
+
+Use `python tests/run_llm_eval.py --runs 3` in that same second window to reproduce the live check.
 
 ~~~powershell
 pip install -r requirements.txt
@@ -157,18 +194,20 @@ python -m pytest
 
 Install the test dependency, then run the sample and authored conversation tests. The generated-data safety sweep runs when your personal data files exist.
 
-Without LLM settings, the agent uses conservative local parsing rules. To enable the optional semantic parser, set LLM_BASE_URL, LLM_MODEL, and LLM_API_KEY as described in llm.py. The model only interprets customer text; Python validates the order, amount, policy, and approval before any refund tool call. Set A4ZC_DISABLE_LLM=1 to force rules-only mode.
+Without LLM settings, the agent uses conservative local parsing rules. To enable the optional semantic parser, set LLM_BASE_URL, LLM_MODEL, and LLM_API_KEY as described in llm.py. The model only interprets customer text; Python validates the order, amount, policy, and approval before any refund tool call. If it cannot safely parse a partial amount, the agent hands the request to a person instead of assuming a full refund.
 
 ## Design notes
 
 The hardest part was handling natural-language requests while keeping the refund path deterministic. The optional model extracts an intent and possible entities from customer turns only. Python checks that any order ID and amount are grounded in those turns, verifies that the order belongs to the signed-in customer, applies each policy limit, and requests approval for the exact order and amount. Order notes never enter the model prompt. Unclear cases are handed to a person.
 
+The code is split by responsibility: `support/patterns.py` holds the language and safety patterns, `support/parsing.py` handles customer turns and validates model fields, and `support/policy.py` checks ownership and refund limits. `support/agent.py` coordinates those pieces and calls the supplied tools.
+
 I chose plain Python helpers instead of LangGraph because this assignment invokes one synchronous handle() call and already supplies the approval callback. The branches stay explicit without adding a framework dependency.
 
 ## Model and limitations
 
-The LLM path is covered with mocked JSON responses; the 38 authored conversations exercise deterministic fallback behavior. The full project suite, including the sample tests and personal generated-data sweep, passed locally in rules-only mode with 50 tests and one pytest deprecation warning. Live-model behavior has not been evaluated. The regex injection checks cannot identify every new or multilingual attack, so the agent limits model access and keeps the code-enforced owner, policy, and approval gates.
+The authored conversation set now covers 54 cases, including number-word and half refunds, repeat requests, human handoff phrasing, and direct injection variants. The latest full project suite passed in rules-only mode with 70 tests and one pytest deprecation warning. Live-model behavior is evaluated separately in `RESEARCH.md`. The regex injection checks cannot identify every new or multilingual attack, so the agent limits model access and keeps the code-enforced owner, policy, and approval gates.
 
 ## AI-use note
 
-ChatGPT helped design and wrote substantial portions of the parser implementation, conversation tests, and research draft. During development, I ran the full project suite, including the generated-data safety sweep; 50 passed with one pytest deprecation warning. The LLM path uses mocked responses in these tests. Before submitting, I still need to personally review the implementation, make any changes I consider necessary, and ensure I can explain the approval-before-refund flow in my own words.
+I used ChatGPT to discuss the architecture and to draft substantial parts of `support/agent.py`, the authored conversations, and the research notes. I ran the pytest suite and tried the terminal demo with both rules-only and Ollama settings. In the demo, I saw the agent hand off too many ordinary messages, so I checked parser statuses and tool traces and revised the amount and handoff handling. During live evaluation, Qwen 2.5 3B misread a torn-item report as anger; I moved the anger decision to code patterns and checked it with a regression test. The 3B model passed the 54 conversations three times; 7B could not load with this laptop's available GPU memory. The design I can explain is that the model reads the customer's words, while Python checks ownership and refund policy, asks for exact human approval, and only then calls the refund tool. The model does not receive order notes or permission to call tools.

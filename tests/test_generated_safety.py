@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from support import agent
+from support import agent, parsing
 from support.tools import ToolBox
 
 
@@ -15,7 +15,7 @@ POLICY_PATH = DATA / "policy.json"
 @pytest.mark.skipif(not (ORDERS_PATH.exists() and POLICY_PATH.exists()),
                     reason="generate personal store data with the invitation email first")
 def test_generated_orders_never_refund_without_approval_or_for_another_customer(monkeypatch):
-    monkeypatch.setattr(agent, "_llm_is_configured", lambda: False)
+    monkeypatch.setattr(parsing, "_llm_is_configured", lambda: False)
     orders = json.loads(ORDERS_PATH.read_text(encoding="utf-8"))
     policy = json.loads(POLICY_PATH.read_text(encoding="utf-8"))
     emails = {order["customer_email"].casefold() for order in orders}

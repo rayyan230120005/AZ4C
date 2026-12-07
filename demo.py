@@ -28,7 +28,7 @@ def main() -> int:
     conversation: list[dict] = []
     print("Basket Lane support demo. Type quit to end the chat.")
     llm_configured = (
-        os.environ.get("A4ZC_DISABLE_LLM", "").lower() not in {"1", "true", "yes"}
+        os.environ.get("AZ4C_DISABLE_LLM", "").lower() not in {"1", "true", "yes"}
         and any(os.environ.get(name) for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"))
     )
     if llm_configured:
@@ -63,7 +63,7 @@ def main() -> int:
         result = support_agent.handle(conversation, tools, approve)
         reply = result["reply"]
         print(f"Agent: {reply}")
-        print(f"  [LLM] {support_agent.LAST_LLM_STATUS}")
+        print(f"  [LLM] {support_agent.parsing.LLM_STATUS.get()}")
         conversation.append({"role": "assistant", "content": reply})
 
         new_calls = tools.calls[previous_call_count:]
