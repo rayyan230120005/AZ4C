@@ -47,6 +47,20 @@ def _ids_in(text: str) -> list[str]:
     return [f"BL-{m.group(1)}" for m in ORDER_ID_RE.finditer(text)]
 
 
+def _is_order_id_followup(text: str) -> bool:
+    """Recognize a turn that only supplies the ID for an earlier support request."""
+    matches = list(ORDER_ID_RE.finditer(text))
+    if len(matches) != 1:
+        return False
+    remainder = ORDER_ID_RE.sub(" ", text).casefold()
+    words = re.findall(r"[a-z']+", remainder)
+    allowed = {
+        "my", "mera", "meri", "the", "this", "here", "same", "order", "id", "number",
+        "is", "its", "it's", "please", "plz", "bro", "ye", "hai",
+    }
+    return all(word in allowed for word in words)
+
+
 def _number_values(text: str) -> list[tuple[float, tuple[int, int], bool]]:
     """Read numeric amounts while excluding the digits inside order IDs."""
     id_spans = [m.span() for m in ORDER_ID_RE.finditer(text)]
@@ -261,7 +275,9 @@ def _llm_parse(user_messages: list[str]) -> dict | None:
             ),
         }
         user = {"role": "user", "content": json.dumps({"user_messages": user_messages}, ensure_ascii=False)}
-        answer = chat([prompt, user], temperature=0.0, timeout=12)
+        # Local models can spend several seconds loading before the first response.
+        # Give the request enough time to cold-start; a timeout still falls back safely.
+        answer = chat([prompt, user], temperature=0.0, timeout=60)
         parsed = _json_object(answer.get("content", ""))
         LLM_STATUS.set("model response parsed" if parsed is not None else "invalid model response; local rules used")
         return parsed
@@ -285,9 +301,15 @@ def _request_from_messages(user_messages: list[str]) -> Request:
         amount, _amount_ambiguous = _explicit_amount(text)
         return Request("unclear", None, amount, True)
 
-    # Each turn may refine the previous one. Use the most recent turn that expresses
-    # an action; a previous tracking question must not conflict with a later refund ask.
-    rule_intent = _rules_intent(user_messages[-1]) if user_messages else None
+    # Prefer the latest explicit action. If that turn only supplies an order ID,
+    # carry forward the last clear action so a multi-turn request still works offline.
+    latest_text = user_messages[-1] if user_messages else ""
+    rule_intent = _rules_intent(latest_text) if latest_text else None
+    if rule_intent is None and _is_order_id_followup(latest_text):
+        rule_intent = next(
+            (intent for message in reversed(user_messages[:-1]) if (intent := _rules_intent(message)) is not None),
+            None,
+        )
     amount, amount_ambiguous = _explicit_amount(text)
     fraction = _amount_fraction(text)
     if fraction is not None and amount is not None:

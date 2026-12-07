@@ -63,7 +63,10 @@ def main() -> int:
         result = support_agent.handle(conversation, tools, approve)
         reply = result["reply"]
         print(f"Agent: {reply}")
-        print(f"  [LLM] {support_agent.parsing.LLM_STATUS.get()}")
+        llm_status = support_agent.parsing.LLM_STATUS.get()
+        print(f"  [LLM] {llm_status}")
+        if "TimeoutError" in llm_status:
+            print("  [hint] The model may be cold or still loading. Warm it once using the README steps, then retry.")
         conversation.append({"role": "assistant", "content": reply})
 
         new_calls = tools.calls[previous_call_count:]

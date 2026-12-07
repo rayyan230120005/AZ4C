@@ -4,6 +4,7 @@ The model may interpret customer language. Python owns every policy check and to
 """
 from __future__ import annotations
 
+import re
 from typing import Callable
 
 from support import parsing
@@ -14,10 +15,29 @@ from support.parsing import Request, _canonical_id, _is_acknowledgement, _user_m
 from support.policy import _is_own_order, _refund_is_allowed
 from support.tools import ToolBox
 
+_ORDER_ID_PROMPT = "Please send your 5-digit order ID starting with BL so I can track it."
+_ORDER_ID_HELP_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:(?:bro|bhai|yaar)\s+)?(?:(?:please|plz)\s+)?"
+    r"(?:help(?:\s+me)?|i\s+need\s+help|can\s+(?:you|u)\s+help)"
+    r"(?:\s+(?:please|plz))?[.!?\s]*$",
+    re.IGNORECASE,
+)
+
 
 def _handoff(tools: ToolBox, reason: str, reply: str = "A person from our support team will follow up with you.") -> dict:
     tools.handoff_to_human(reason)
     return {"reply": reply}
+
+
+def _previous_assistant_requested_order_id(conversation: list[dict]) -> bool:
+    previous_reply = next(
+        (message.get("content", "") for message in reversed(conversation)
+         if message.get("role") == "assistant" and isinstance(message.get("content", ""), str)),
+        "",
+    ).casefold()
+    return "order id" in previous_reply and any(
+        phrase in previous_reply for phrase in ("send", "share", "provide")
+    )
 
 
 def handle(conversation: list[dict], tools: ToolBox, approve: Callable[[dict], bool]) -> dict:
@@ -45,11 +65,19 @@ def handle(conversation: list[dict], tools: ToolBox, approve: Callable[[dict], b
     if HUMAN_RE.search(user_messages[-1]):
         return _handoff(tools, "The customer asked to speak with a person")
 
+    # A clear tracking request without its identifier should collect the missing detail.
+    # If the customer says they still need help, repeat the question without opening a ticket.
+    if (_ORDER_ID_HELP_FOLLOWUP_RE.fullmatch(user_messages[-1])
+            and _previous_assistant_requested_order_id(conversation)):
+        return {"reply": _ORDER_ID_PROMPT}
+
     request = parsing._request_from_messages(user_messages)
     if request.intent == "language_question":
         return {"reply": "Yes. You can write in English, Hindi, or Hinglish. Tell me your order ID and whether you need tracking or a refund."}
     if request.intent == "human":
         return _handoff(tools, "The customer asked for a person")
+    if request.intent == "tracking" and not request.order_id:
+        return {"reply": _ORDER_ID_PROMPT}
     if request.intent not in {"tracking", "refund"} or not request.order_id:
         return _handoff(tools, "The request or order ID is unclear",
                         "I could not safely identify the request or order. A person from our support team will follow up.")

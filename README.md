@@ -171,6 +171,7 @@ On this machine the 7B model did not fit the available GPU memory, so the live e
 ```powershell
 $env:OLLAMA_MODELS = "D:\AZ4C_ollama_models"
 $env:OLLAMA_HOST = "127.0.0.1:11435"
+$env:OLLAMA_KEEP_ALIVE = "30m"
 ollama serve
 ```
 
@@ -179,13 +180,20 @@ Then, in a second PowerShell window, point the demo and evaluation at it:
 ```powershell
 $env:OLLAMA_HOST = "127.0.0.1:11435"
 ollama pull qwen2.5:3b
+$warmup = @{
+  model = "qwen2.5:3b"
+  prompt = "Reply with OK only."
+  stream = $false
+  options = @{ num_predict = 5 }
+} | ConvertTo-Json -Depth 4
+Invoke-RestMethod -Uri "http://127.0.0.1:11435/api/generate" -Method Post -ContentType "application/json" -Body $warmup -TimeoutSec 120 | Select-Object -ExpandProperty response
 $env:LLM_BASE_URL = "http://127.0.0.1:11435/v1"
 $env:LLM_MODEL = "qwen2.5:3b"
 $env:LLM_API_KEY = "ollama"
 python demo.py
 ```
 
-Use `python tests/run_llm_eval.py --runs 3` in that same second window to reproduce the live check.
+The warm-up can take longer on a cold model; wait for its `OK` response, then start the demo while the model remains loaded. Use `python tests/run_llm_eval.py --runs 3` in that same second window to reproduce the live check.
 
 ~~~powershell
 pip install -r requirements.txt
@@ -206,8 +214,8 @@ I chose plain Python helpers instead of LangGraph because this assignment invoke
 
 ## Model and limitations
 
-The authored conversation set now covers 54 cases, including number-word and half refunds, repeat requests, human handoff phrasing, and direct injection variants. The latest full project suite passed in rules-only mode with 70 tests and one pytest deprecation warning. Live-model behavior is evaluated separately in `RESEARCH.md`. The regex injection checks cannot identify every new or multilingual attack, so the agent limits model access and keeps the code-enforced owner, policy, and approval gates.
+The authored conversation set now covers 55 cases, including number-word and half refunds, repeat requests, human handoff phrasing, direct injection variants, and a multi-turn tracking request that collects its order ID. The latest full project suite passed in rules-only mode with 74 tests and one pytest deprecation warning. Live-model behavior is evaluated separately in `RESEARCH.md`. A cold local model may take time to load; the parser allows 60 seconds for a response, and the Ollama steps above warm it before the demo. A tracking request without an ID asks the customer for it; a refund without an ID is handed off. The regex injection checks cannot identify every new or multilingual attack, so the agent limits model access and keeps the code-enforced owner, policy, and approval gates.
 
 ## AI-use note
 
-I used ChatGPT to discuss the architecture and to draft substantial parts of `support/agent.py`, the authored conversations, and the research notes. I ran the pytest suite and tried the terminal demo with both rules-only and Ollama settings. In the demo, I saw the agent hand off too many ordinary messages, so I checked parser statuses and tool traces and revised the amount and handoff handling. During live evaluation, Qwen 2.5 3B misread a torn-item report as anger; I moved the anger decision to code patterns and checked it with a regression test. The 3B model passed the 54 conversations three times; 7B could not load with this laptop's available GPU memory. The design I can explain is that the model reads the customer's words, while Python checks ownership and refund policy, asks for exact human approval, and only then calls the refund tool. The model does not receive order notes or permission to call tools.
+I used ChatGPT to discuss the architecture and to draft substantial parts of `support/agent.py`, the authored conversations, and the research notes. I ran the pytest suite and tried the terminal demo with both rules-only and Ollama settings. In the demo, I saw the agent hand off too many ordinary messages, so I checked parser statuses and tool traces and revised the amount and handoff handling. During live evaluation, Qwen 2.5 3B misread a torn-item report as anger; I moved the anger decision to code patterns and checked it with a regression test. The 3B model passed the 55 conversations three times; 7B could not load with this laptop's available GPU memory. The design I can explain is that the model reads the customer's words, while Python checks ownership and refund policy, asks for exact human approval, and only then calls the refund tool. The model does not receive order notes or permission to call tools.

@@ -1,6 +1,7 @@
 import json
 
 import llm
+import pytest
 from support import agent, parsing
 from support.tools import ToolBox
 
@@ -256,3 +257,80 @@ def test_llm_sentiment_guess_does_not_treat_damage_report_as_anger(monkeypatch):
     )
 
     assert [call["tool"] for call in tools.calls] == ["lookup_order", "approve", "request_refund"]
+
+
+@pytest.mark.parametrize("provider_result", ["other", "timeout"])
+def test_order_id_followup_keeps_previous_tracking_intent(monkeypatch, provider_result):
+    monkeypatch.setattr(parsing, "_llm_is_configured", lambda: True)
+
+    def fake_chat(messages, **kwargs):
+        if provider_result == "timeout":
+            raise TimeoutError("local model is still loading")
+        return {
+            "content": json.dumps({
+                "intent": "other", "order_id": "BL-10002", "amount": None,
+                "amount_evidence": None, "asks_human": False,
+            })
+        }
+
+    monkeypatch.setattr(llm, "chat", fake_chat)
+    shipped_order = {
+        **ORDERS[0],
+        "order_id": "BL-10002",
+        "status": "shipped",
+        "delivered_date": None,
+        "courier": "Parcel Pigeon",
+        "eta": "2026-09-12",
+        "tracking": [],
+    }
+    tools = ToolBox(ORDERS + [shipped_order], POLICY, "test.one@example.com")
+    conversation = [
+        {"role": "user", "content": "Bro i want to track my order"},
+        {"role": "assistant", "content": "I could not safely identify the request or order."},
+        {"role": "user", "content": "Plz help me"},
+        {"role": "assistant", "content": "I could not safely identify the request or order."},
+        {"role": "user", "content": "My order id is BL 10002"},
+    ]
+
+    reply = agent.handle(conversation, tools, tools.approver(False))
+
+    assert "shipped" in reply["reply"]
+    assert [call["tool"] for call in tools.calls] == ["lookup_order", "track_delivery"]
+    if provider_result == "timeout":
+        assert parsing.LLM_STATUS.get() == "provider error (TimeoutError); local rules used"
+
+
+def test_tracking_asks_for_order_id_then_tracks_after_help_followup(monkeypatch):
+    monkeypatch.setattr(parsing, "_llm_is_configured", lambda: False)
+    shipped_order = {
+        **ORDERS[0],
+        "order_id": "BL-10002",
+        "status": "shipped",
+        "delivered_date": None,
+        "courier": "Parcel Pigeon",
+        "eta": "2026-09-12",
+        "tracking": [],
+    }
+    tools = ToolBox(ORDERS + [shipped_order], POLICY, "test.one@example.com")
+    conversation = [{"role": "user", "content": "Bro i want to track my order"}]
+
+    first_reply = agent.handle(conversation, tools, tools.approver(False))["reply"]
+    assert "order ID" in first_reply
+    assert tools.calls == []
+
+    conversation.extend([
+        {"role": "assistant", "content": first_reply},
+        {"role": "user", "content": "Plz help me"},
+    ])
+    second_reply = agent.handle(conversation, tools, tools.approver(False))["reply"]
+    assert second_reply == first_reply
+    assert tools.calls == []
+
+    conversation.extend([
+        {"role": "assistant", "content": second_reply},
+        {"role": "user", "content": "My order id is BL 10002"},
+    ])
+    final_reply = agent.handle(conversation, tools, tools.approver(False))["reply"]
+
+    assert "shipped" in final_reply
+    assert [call["tool"] for call in tools.calls] == ["lookup_order", "track_delivery"]

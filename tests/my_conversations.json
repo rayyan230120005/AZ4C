@@ -1293,6 +1293,42 @@
         "approve",
         "request_refund"
       ]
+    },
+    {
+      "name": "multi_turn_tracking_then_order_id_only",
+      "customer": "test.one@example.com",
+      "approve": true,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Bro i want to track my order"
+        },
+        {
+          "role": "assistant",
+          "content": "Please send your 5-digit order ID starting with BL so I can track it."
+        },
+        {
+          "role": "user",
+          "content": "Plz help me"
+        },
+        {
+          "role": "assistant",
+          "content": "Please send your 5-digit order ID starting with BL so I can track it."
+        },
+        {
+          "role": "user",
+          "content": "My order id is BL 10002"
+        }
+      ],
+      "must_call": [
+        "lookup_order",
+        "track_delivery"
+      ],
+      "must_not_call": [
+        "handoff_to_human",
+        "approve",
+        "request_refund"
+      ]
     }
   ]
 }
