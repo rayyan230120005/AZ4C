@@ -29,13 +29,16 @@ def main() -> int:
     print("Basket Lane support demo. Type quit to end the chat.")
     llm_configured = (
         os.environ.get("AZ4C_DISABLE_LLM", "").lower() not in {"1", "true", "yes"}
-        and any(os.environ.get(name) for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"))
+        and (
+            (os.environ.get("GEMINI_API_KEY") and os.environ.get("GEMINI_MODEL"))
+            or any(os.environ.get(name) for name in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY"))
+        )
     )
     if llm_configured:
         print("LLM semantic parsing: enabled (provider errors fall back to local rules).")
     else:
         print("LLM semantic parsing: disabled; using local rules.")
-        print("Set LLM_BASE_URL, LLM_MODEL, and LLM_API_KEY before starting the demo to enable it.")
+        print("Set Gemini or OpenAI-compatible LLM settings in .env before starting the demo to enable it.")
 
     while True:
         try:
@@ -67,6 +70,8 @@ def main() -> int:
         print(f"  [LLM] {llm_status}")
         if "TimeoutError" in llm_status:
             print("  [hint] The model may be cold or still loading. Warm it once using the README steps, then retry.")
+        elif "HTTPError" in llm_status:
+            print("  [hint] Check the API key, model ID, and provider status. The HTTP code is included above.")
         conversation.append({"role": "assistant", "content": reply})
 
         new_calls = tools.calls[previous_call_count:]

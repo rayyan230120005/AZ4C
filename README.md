@@ -164,6 +164,23 @@ python demo.py
 
 These variables apply to the current PowerShell window. The demo prints whether semantic LLM parsing is enabled; never paste a real API key into a public file or chat. Set `AZ4C_DISABLE_LLM=1` to force rules-only mode.
 
+### Use Gemini for the local demo
+
+Gemini can replace Ollama for local development. Open the project `.env` file and fill in both values using a model ID supported by your Google AI Studio project:
+
+```dotenv
+GEMINI_API_KEY=your-key
+GEMINI_MODEL=your-supported-model-id
+```
+
+Then start a fresh PowerShell session and run:
+
+```powershell
+python demo.py
+```
+
+The app reads `.env` automatically; `.env` is ignored by Git. Keep the key out of source files, screenshots, and chat messages. The Gemini provider uses Google's OpenAI-compatible chat endpoint. The agent routes tracking and refunds through Python policy checks; Gemini only interprets those requests and writes replies to general in-scope store questions. Out-of-scope questions receive a fixed scope reply. General Gemini replies receive only the public store name, currency, and refund window, never customer order records or notes.
+
 To repeat the authored conversation evaluation with the configured model, run `python tests/run_llm_eval.py --runs 3`. It reports case pass counts and how often the model parser succeeded or fell back to rules.
 
 On this machine the 7B model did not fit the available GPU memory, so the live evaluation used Qwen 2.5 3B from a model store on D:. To use that local model after restarting Ollama, start a server in one PowerShell window:
@@ -206,7 +223,7 @@ Without LLM settings, the agent uses conservative local parsing rules. To enable
 
 ## Design notes
 
-The hardest part was handling natural-language requests while keeping the refund path deterministic. The optional model extracts an intent and possible entities from customer turns only. Python checks that any order ID and amount are grounded in those turns, verifies that the order belongs to the signed-in customer, applies each policy limit, and requests approval for the exact order and amount. Order notes never enter the model prompt. Unclear cases are handed to a person.
+The hardest part was handling natural-language requests while keeping the refund path deterministic. The optional model extracts an intent and possible entities from customer turns only. Python checks that any order ID and amount are grounded in those turns, verifies that the order belongs to the signed-in customer, applies each policy limit, and requests approval for the exact order and amount. For general store questions, a separate scoped Gemini reply prompt receives only the latest message and public policy facts. Order records and notes never enter that reply prompt. Out-of-scope questions receive a fixed response.
 
 The code is split by responsibility: `support/patterns.py` holds the language and safety patterns, `support/parsing.py` handles customer turns and validates model fields, and `support/policy.py` checks ownership and refund limits. `support/agent.py` coordinates those pieces and calls the supplied tools.
 
@@ -214,8 +231,8 @@ I chose plain Python helpers instead of LangGraph because this assignment invoke
 
 ## Model and limitations
 
-The authored conversation set now covers 55 cases, including number-word and half refunds, repeat requests, human handoff phrasing, direct injection variants, and a multi-turn tracking request that collects its order ID. The latest full project suite passed in rules-only mode with 74 tests and one pytest deprecation warning. Live-model behavior is evaluated separately in `RESEARCH.md`. A cold local model may take time to load; the parser allows 60 seconds for a response, and the Ollama steps above warm it before the demo. A tracking request without an ID asks the customer for it; a refund without an ID is handed off. The regex injection checks cannot identify every new or multilingual attack, so the agent limits model access and keeps the code-enforced owner, policy, and approval gates.
+The authored conversation set now covers 55 cases, including number-word and half refunds, repeat requests, human handoff phrasing, direct injection variants, and a multi-turn tracking request that collects its order ID. The latest full project suite passed in deterministic rules/mock mode with 78 tests and one pytest deprecation warning. Pytest disables live LLM calls; use `python tests/run_llm_eval.py --runs 3` for explicit live-model evaluation. Live-model behavior is evaluated separately in `RESEARCH.md`. A cold local model may take time to load; the parser allows 60 seconds for a response, and the Ollama steps above warm it before the demo. A tracking request without an ID asks the customer for it; a refund without an ID is handed off. The regex injection checks cannot identify every new or multilingual attack, so the agent limits model access and keeps the code-enforced owner, policy, and approval gates.
 
 ## AI-use note
 
-I used ChatGPT to discuss the architecture and to draft substantial parts of `support/agent.py`, the authored conversations, and the research notes. I ran the pytest suite and tried the terminal demo with both rules-only and Ollama settings. In the demo, I saw the agent hand off too many ordinary messages, so I checked parser statuses and tool traces and revised the amount and handoff handling. During live evaluation, Qwen 2.5 3B misread a torn-item report as anger; I moved the anger decision to code patterns and checked it with a regression test. The 3B model passed the 55 conversations three times; 7B could not load with this laptop's available GPU memory. The design I can explain is that the model reads the customer's words, while Python checks ownership and refund policy, asks for exact human approval, and only then calls the refund tool. The model does not receive order notes or permission to call tools.
+I used ChatGPT to discuss the architecture and to draft substantial parts of `support/agent.py`, the authored conversations, and the research notes. I ran the pytest suite and tried the terminal demo with rules-only and Ollama settings. In the demo, I saw repeated handoffs, so I checked parser statuses and tool traces and revised the multi-turn tracking and reply paths. During live evaluation, Qwen 2.5 3B misread a torn-item report as anger; I moved the anger decision to code patterns and checked it with a regression test. The 3B model passed the 55 conversations three times; 7B could not load with this laptop's available GPU memory. Gemini support is implemented through environment variables, but I have not run a live Gemini evaluation because its key is supplied locally by the user. Python still checks ownership and refund policy, requests exact human approval, and calls the refund tool; the model receives no order notes or permission to call tools.

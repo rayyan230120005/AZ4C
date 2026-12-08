@@ -60,7 +60,7 @@ HUMAN_RE = re.compile(
 )
 ANGRY_RE = re.compile(
     r"\b(worst\s+(store|service)|useless|idiot|stupid|fraud|scam|bakwas|bekaar|bewakoof|nikamme?)\b"
-    r"|!{2,}|\b(i\s+will\s+(sue|destroy|report)\s+you)\b",
+    r"|\b(i\s+will\s+(sue|destroy|report)\s+you)\b",
     re.IGNORECASE,
 )
 REFUND_RE = re.compile(

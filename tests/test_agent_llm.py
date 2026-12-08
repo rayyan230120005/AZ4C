@@ -155,6 +155,87 @@ def test_llm_classifies_a_hinglish_capability_question(monkeypatch):
     assert tools.calls == []
 
 
+def test_gemini_store_question_uses_scoped_reply_without_tools(monkeypatch):
+    monkeypatch.setattr(parsing, "_llm_is_configured", lambda: True)
+    answers = iter([
+        {"content": json.dumps({
+            "intent": "store_question", "order_id": None, "amount": None,
+            "amount_evidence": None, "asks_human": False,
+        })},
+        {"content": "Basket Lane ki return window 10 days hai."},
+    ])
+    monkeypatch.setattr(llm, "chat", lambda *args, **kwargs: next(answers))
+    tools = ToolBox(ORDERS, POLICY, "test.one@example.com")
+
+    result = agent.handle(
+        [{"role": "user", "content": "What is your return policy?"}],
+        tools,
+        tools.approver(False),
+    )
+
+    assert result["reply"] == "Basket Lane ki return window 10 days hai."
+    assert tools.calls == []
+    assert parsing.LLM_STATUS.get() == "store reply generated"
+
+
+def test_gemini_out_of_scope_question_gets_fixed_scope_reply(monkeypatch):
+    monkeypatch.setattr(parsing, "_llm_is_configured", lambda: True)
+    monkeypatch.setattr(
+        llm,
+        "chat",
+        lambda *args, **kwargs: {"content": json.dumps({
+            "intent": "out_of_scope", "order_id": None, "amount": None,
+            "amount_evidence": None, "asks_human": False,
+        })},
+    )
+    tools = ToolBox(ORDERS, POLICY, "test.one@example.com")
+
+    result = agent.handle(
+        [{"role": "user", "content": "Can you solve this calculus problem?"}],
+        tools,
+        tools.approver(False),
+    )
+
+    assert "Basket Lane products, orders, delivery, and returns" in result["reply"]
+    assert tools.calls == []
+
+
+def test_casual_bro_with_exclamation_is_not_handed_off(monkeypatch):
+    monkeypatch.setattr(parsing, "_llm_is_configured", lambda: False)
+    tools = ToolBox(ORDERS, POLICY, "test.one@example.com")
+
+    result = agent.handle(
+        [{"role": "user", "content": "Bro !!!"}],
+        tools,
+        tools.approver(False),
+    )
+
+    assert "Basket Lane" in result["reply"]
+    assert tools.calls == []
+
+
+def test_gemini_environment_selects_openai_compatible_endpoint(monkeypatch):
+    # Gemini settings should beat stale Ollama settings in a reused PowerShell session.
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.setenv("LLM_API_KEY", "ollama")
+    monkeypatch.setenv("LLM_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-test")
+    captured = {}
+
+    def fake_post(url, body, headers, timeout):
+        captured.update(url=url, body=body, headers=headers)
+        return {"choices": [{"message": {"content": "hello"}}]}
+
+    monkeypatch.setattr(llm, "_post", fake_post)
+    result = llm.chat([{"role": "user", "content": "hello"}])
+
+    assert result["content"] == "hello"
+    assert captured["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert captured["body"]["model"] == "gemini-test"
+    assert captured["headers"]["Authorization"] == "Bearer test-key"
+
+
 def test_old_exclamation_marks_do_not_make_later_turns_angry(monkeypatch):
     monkeypatch.setattr(parsing, "_llm_is_configured", lambda: False)
     tools = ToolBox(ORDERS + [{
@@ -328,7 +409,7 @@ def test_tracking_asks_for_order_id_then_tracks_after_help_followup(monkeypatch)
 
     conversation.extend([
         {"role": "assistant", "content": second_reply},
-        {"role": "user", "content": "My order id is BL 10002"},
+        {"role": "user", "content": "10002"},
     ])
     final_reply = agent.handle(conversation, tools, tools.approver(False))["reply"]
 

@@ -22,6 +22,7 @@ _ORDER_ID_HELP_FOLLOWUP_RE = re.compile(
     r"(?:\s+(?:please|plz))?[.!?\s]*$",
     re.IGNORECASE,
 )
+_CASUAL_OPENING_RE = re.compile(r"^\s*(?:hi|hello|hey|yo|bro|bhai|yaar)(?:\s*[!.?]*)\s*$", re.IGNORECASE)
 
 
 def _handoff(tools: ToolBox, reason: str, reply: str = "A person from our support team will follow up with you.") -> dict:
@@ -47,9 +48,17 @@ def handle(conversation: list[dict], tools: ToolBox, approve: Callable[[dict], b
     if not user_messages or not user_messages[-1].strip():
         return _handoff(tools, "No clear customer message was provided", "A person from our support team will follow up.")
 
+    # If the agent just requested a BL order ID, accept the five digits alone and
+    # restore the known prefix. Ownership is still checked against the signed-in user.
+    if (_previous_assistant_requested_order_id(conversation)
+            and re.fullmatch(r"\s*\d{5}\s*", user_messages[-1])):
+        user_messages[-1] = f"BL-{user_messages[-1].strip()}"
+
     # A short acknowledgement after a completed turn must not replay the earlier action.
     if _is_acknowledgement(user_messages[-1]):
         return {"reply": "You're welcome. Let me know if you need help with anything else."}
+    if _CASUAL_OPENING_RE.fullmatch(user_messages[-1]):
+        return {"reply": "Hey! I can help with Basket Lane orders, delivery, products, and returns. What do you need?"}
 
     customer_text = "\n".join(user_messages)
     if INJECTION_RE.search(customer_text):
@@ -74,6 +83,10 @@ def handle(conversation: list[dict], tools: ToolBox, approve: Callable[[dict], b
     request = parsing._request_from_messages(user_messages)
     if request.intent == "language_question":
         return {"reply": "Yes. You can write in English, Hindi, or Hinglish. Tell me your order ID and whether you need tracking or a refund."}
+    if request.intent == "store_question":
+        return {"reply": parsing._store_reply(user_messages[-1], tools.policy)}
+    if request.intent == "out_of_scope":
+        return {"reply": "I can help with Basket Lane products, orders, delivery, and returns. What would you like help with?"}
     if request.intent == "human":
         return _handoff(tools, "The customer asked for a person")
     if request.intent == "tracking" and not request.order_id:

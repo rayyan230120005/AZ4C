@@ -3,8 +3,10 @@
 Set these (or put them in your shell profile):
     LLM_BASE_URL  e.g. http://localhost:11434/v1  (Ollama, free, on your laptop)
                   or https://<your-resource>.openai.azure.com/openai/v1  (Azure for Students)
-    LLM_MODEL     e.g. qwen2.5:7b or llama3.1 (Ollama), or your Azure deployment name
-    LLM_API_KEY   anything for Ollama; your key for Azure
+    LLM_MODEL     e.g. qwen2.5:7b (Ollama), Azure deployment, or Gemini model
+    LLM_API_KEY   anything for Ollama; provider key for cloud models
+    GEMINI_API_KEY and GEMINI_MODEL can configure Gemini for local use; the base URL
+    defaults to Google's OpenAI-compatible endpoint when only Gemini settings are used.
     LLM_EXTRA     optional JSON added to every request, for a model's own settings,
                   e.g. {"reasoning_effort": "none"} (some GPT models need it for tool calls)
 
@@ -20,6 +22,10 @@ import json
 import os
 import urllib.error
 import urllib.request
+
+from support.config import load_project_env
+
+load_project_env()
 
 
 def _post(url: str, body: dict, headers: dict, timeout: float) -> dict:
@@ -40,9 +46,18 @@ def _post(url: str, body: dict, headers: dict, timeout: float) -> dict:
 
 def chat(messages: list[dict], tools: list[dict] | None = None, temperature: float = 0.0, timeout: int = 120) -> dict:
     """Send the chat and return the assistant's message: {"role": "assistant", "content": ..., "tool_calls": [...]}."""
-    base = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
-    key = os.environ.get("LLM_API_KEY", "ollama")
-    body = {"model": os.environ.get("LLM_MODEL", "qwen2.5:7b"), "messages": messages, "temperature": temperature}
+    gemini_key = os.environ.get("GEMINI_API_KEY")
+    gemini_model = os.environ.get("GEMINI_MODEL")
+    if gemini_key and gemini_model:
+        # Explicit Gemini settings win over stale Ollama variables in this shell.
+        base = os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
+        key = gemini_key
+        model = gemini_model
+    else:
+        base = os.environ.get("LLM_BASE_URL", "http://localhost:11434/v1")
+        key = os.environ.get("LLM_API_KEY", "ollama")
+        model = os.environ.get("LLM_MODEL", "qwen2.5:7b")
+    body = {"model": model, "messages": messages, "temperature": temperature}
     if tools:
         body["tools"] = tools
     body.update(json.loads(os.environ.get("LLM_EXTRA") or "{}"))
